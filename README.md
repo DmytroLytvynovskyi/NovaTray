@@ -1,5 +1,7 @@
 # NovaTray - SteelSeries Arctis Nova 7 Battery Monitor
 
+![NovaTray icons at actual size and 6x zoom, showing connected, mid battery, low battery, charging and offline states](tray-preview.png)
+
 Run **build\Release\NovaTray.exe** on Windows 10 (version 1809 or later) or Windows 11 x64. The app uses the 2.4 GHz USB receiver with VID 1038 and PID 22A1. Windows may put the icon in the overflow area. Drag it onto the taskbar to keep it visible.
 
 Click the icon for the current status, **Refresh now**, **Launch at Windows startup** and **Exit**. Startup is opt-in. The toggle stores the quoted executable path in the current user's Run key under `Nova7Battery`. Disable it before moving the executable, then enable it from the new location.
