@@ -63,11 +63,17 @@ Battery query() {
     for (DWORD i = 0; SetupDiEnumDeviceInterfaces(devices.value, nullptr, &guid, i, &entry); ++i) {
         DWORD bytes = 0;
         SetupDiGetDeviceInterfaceDetailW(devices.value, &entry, nullptr, 0, &bytes, nullptr);
-        if (!bytes) continue;
+        if (!bytes || GetLastError() != ERROR_INSUFFICIENT_BUFFER) {
+            result.state = State::Error;
+            continue;
+        }
         std::vector<BYTE> storage(bytes);
         auto detail = reinterpret_cast<SP_DEVICE_INTERFACE_DETAIL_DATA_W*>(storage.data());
         detail->cbSize = sizeof(*detail);
-        if (!SetupDiGetDeviceInterfaceDetailW(devices.value, &entry, detail, bytes, nullptr, nullptr)) continue;
+        if (!SetupDiGetDeviceInterfaceDetailW(devices.value, &entry, detail, bytes, nullptr, nullptr)) {
+            result.state = State::Error;
+            continue;
+        }
         std::wstring path = detail->DevicePath;
         if (!StrStrIW(path.c_str(), L"vid_1038&pid_22a1&mi_03")) continue;
         result.state = State::Error;

@@ -19,6 +19,7 @@ constexpr wchar_t runKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run
 constexpr wchar_t runValue[] = L"Nova7Battery";
 constexpr UINT trayEvent = WM_APP + 1, updated = WM_APP + 2;
 constexpr UINT refresh = 1, startup = 2, quit = 3, pause = 4, lowBattery = 5;
+constexpr UINT_PTR refreshTimer = 1, alertTimer = 2;
 constexpr wchar_t settings[] = L"Software\\Nova7Battery";
 constexpr wchar_t pauseValue[] = L"PauseOffline";
 
@@ -118,6 +119,7 @@ struct Tray {
     HDEVNOTIFY devices = nullptr;
     Battery current;
     int alert = 0;
+    int pendingAlert = 0;
     bool ready = false;
     bool lowAlert = settingEnabled(alertValue, true);
 
@@ -143,19 +145,30 @@ struct Tray {
         }
         ready = true;
         show(false);
-        if (current.level < 0) return;
-        if (current.state == State::Charging || current.level > 15) {
-            alert = 0;
-            return;
+        checkAlert();
+    }
+
+    void checkAlert() {
+        int severity = 0;
+        if (current.state == State::Connected && current.level >= 0 && current.level <= 15)
+            severity = current.level <= 10 ? 2 : 1;
+        if (current.state == State::Charging || current.level > 15) alert = 0;
+        if (severity == 1 && !lowAlert) severity = 0;
+        if (pendingAlert) {
+            if (pendingAlert == severity) return;
+            KillTimer(icon.hWnd, alertTimer);
+            pendingAlert = 0;
         }
-        int severity = current.level <= 10 ? 2 : 1;
-        if (severity <= alert || (severity == 1 && !lowAlert)) return;
-        alert = severity;
+        if (severity <= alert) return;
         icon.uFlags = NIF_INFO;
         icon.dwInfoFlags = NIIF_WARNING;
         wcscpy_s(icon.szInfoTitle, severity == 2 ? L"Critical battery" : L"Low battery");
         wcscpy_s(icon.szInfo, (std::wstring(name) + L" - " + current.status()).c_str());
-        Shell_NotifyIconW(NIM_MODIFY, &icon);
+        if (Shell_NotifyIconW(NIM_MODIFY, &icon)) {
+            alert = severity;
+        } else if (SetTimer(icon.hWnd, alertTimer, 30000, nullptr)) {
+            pendingAlert = severity;
+        }
     }
 
     void menu(HWND window) {
@@ -184,7 +197,10 @@ struct Tray {
             if (RegSetKeyValueW(HKEY_CURRENT_USER, settings, key, REG_DWORD, &value, sizeof(value)) != ERROR_SUCCESS)
                 MessageBoxW(window, L"Could not save setting.", name, MB_ICONERROR);
             else if (choice == pause) monitor.request();
-            else lowAlert = value != 0;
+            else {
+                lowAlert = value != 0;
+                checkAlert();
+            }
         }
         if (choice == quit) DestroyWindow(window);
     }
@@ -214,16 +230,22 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM w, LPARAM l) {
     }
     case WM_DEVICECHANGE:
         if (w == DBT_DEVICEARRIVAL || w == DBT_DEVICEREMOVECOMPLETE) {
-            KillTimer(window, 1);
-            SetTimer(window, 1, 500, nullptr);
+            KillTimer(window, refreshTimer);
+            SetTimer(window, refreshTimer, 500, nullptr);
         }
         break;
     case WM_POWERBROADCAST:
-        if (w == PBT_APMRESUMEAUTOMATIC) SetTimer(window, 1, 1500, nullptr);
+        if (w == PBT_APMRESUMEAUTOMATIC) SetTimer(window, refreshTimer, 1500, nullptr);
         return TRUE;
     case WM_TIMER:
-        KillTimer(window, 1);
-        tray->monitor.request();
+        if (w == refreshTimer) {
+            KillTimer(window, refreshTimer);
+            tray->monitor.request();
+        } else if (w == alertTimer && tray->pendingAlert) {
+            KillTimer(window, alertTimer);
+            tray->pendingAlert = 0;
+            tray->checkAlert();
+        }
         break;
     case WM_DPICHANGED:
     case WM_DISPLAYCHANGE:
@@ -236,6 +258,8 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM w, LPARAM l) {
         if (l == WM_RBUTTONUP || l == WM_LBUTTONUP) tray->menu(window);
         break;
     case WM_DESTROY:
+        KillTimer(window, refreshTimer);
+        KillTimer(window, alertTimer);
         if (tray->devices) UnregisterDeviceNotification(tray->devices);
         Shell_NotifyIconW(NIM_DELETE, &tray->icon);
         if (tray->icon.hIcon) DestroyIcon(tray->icon.hIcon);
